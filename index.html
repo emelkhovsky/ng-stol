@@ -640,12 +640,27 @@ function display(){
 }
 function ownTable(){
  received=null;cat=cats[0];
- if(location.hash)try{history.replaceState(null,'',location.pathname+location.search)}catch{}
+ if(sharedId()!==null)try{const url=new URL(location.href);url.searchParams.delete('table');url.hash='';history.replaceState(null,'',url)}catch{}
  display()
 }
-function errorView(message){
- show('<h2>Не удалось открыть ссылку</h2><p class="flow-copy">'+esc(message)+'</p><div class="actions flow-actions"><button class="primary" id="return-table">К моим рецептам</button></div>');
- $('#return-table').onclick=()=>{close();ownTable()}
+function sharedId(){
+ const fragment=new URLSearchParams(location.hash.slice(1));
+ const raw=fragment.get('table')??new URLSearchParams(location.search).get('table');
+ if(raw===null)return null;
+ return raw.split(/[?&#]/,1)[0].trim().toLowerCase().replace(/[.,!)»]+$/,'')
+}
+async function loadShared(id,account){
+ try{
+  const data=await openLink(id);
+  await account;
+  if(sharedId()===id)viewShared(data)
+ }catch(error){
+  if(sharedId()!==id)return;
+  const message=error.status===404?'Такой ссылки нет. Попросите автора прислать новую':error.invalid?'В ссылке не хватает данных. Проверьте, что она скопирована целиком':error.message||'Не удалось загрузить рецепты';
+  show('<h2>Не удалось открыть ссылку</h2><p class="flow-copy">'+esc(message)+'</p><div class="actions flow-actions"><button class="primary" id="retry-table">Попробовать снова</button><button class="secondary" id="return-table">К моим рецептам</button></div>');
+  $('#retry-table').onclick=()=>{close();loadShared(id)};
+  $('#return-table').onclick=()=>{close();ownTable()}
+ }
 }
 async function load(){
  personal=await readPersonal();display()
@@ -700,82 +715,86 @@ function share(r){
  if(!me)return auth(intent,!expired);
  shareReview(intent)
 }
-function shareTable(intent){
- show('<h2>Поделиться столом</h2>'+
- '<div class="notice" role="alert" id="link-error"></div>'+
- '<div class="actions flow-actions"><button type="button" class="primary" id="copy-table">Скопировать ссылку</button><button type="button" class="secondary" id="abort-share">Отмена</button></div>');
- const btn=$('#copy-table'),err=$('#link-error');
- const active=()=>btn.isConnected&&modal.open;
- $('#abort-share').onclick=close;
- let href;
- btn.onclick=async()=>{
-   if(!active()||btn.disabled)return;
-   btn.disabled=true;err.textContent='';
-   btn.textContent='Готовим ссылку…';
-   try{href=href||await makeLink(intent)}
-   catch(error){if(active()){err.textContent=error.message;btn.disabled=false}return}
-   finally{btn.textContent='Скопировать ссылку'}
-   if(!active())return;
-   try{await navigator.clipboard.writeText(href)}
-   catch{
-    if(!active())return;
-    let field=$('#manual-copy');
-    if(!field){
-     field=document.createElement('input');field.id='manual-copy';field.className='share-link';
-     field.readOnly=true;field.value=href;field.setAttribute('aria-label','Ссылка на стол');
-     field.onclick=()=>field.select();
-     box.querySelector('.sheet-content').append(field)
-    }
-    field.focus();field.select();
-    let ok=false;
-    try{ok=document.execCommand('copy')}catch{}
-    if(!ok){err.textContent='Ссылка выделена. Скопируйте её вручную';btn.disabled=false;return}
-   }
-   if(active()){close();notify('Ссылка скопирована')}
+function copyWithoutField(url){
+ const temp=document.createElement('textarea');
+ temp.readOnly=true;temp.value=url;
+ temp.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none';
+ modal.append(temp);
+ try{temp.focus({preventScroll:true});temp.select();temp.setSelectionRange(0,url.length);return document.execCommand('copy')}
+ catch{return false}
+ finally{temp.remove()}
+}
+async function copyPrepared(href){
+ try{await navigator.clipboard.writeText(href);return true}
+ catch{return copyWithoutField(href)}
+}
+async function copyPending(pending,active){
+ // Start the clipboard operation in the tap handler, while Safari still permits it.
+ try{
+  if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
+   const content=pending.then(url=>{
+    if(!active())throw Error('Отменено');
+    return new Blob([url],{type:'text/plain'})
+   });
+   content.catch(()=>{});
+   await navigator.clipboard.write([new ClipboardItem({'text/plain':content})]);
+   return true
   }
-
+ }catch{}
+ const href=await pending;
+ return active()&&copyPrepared(href)
 }
 function shareReview(intent){
  if(!me)return auth(intent);
- if(!intent.single)return shareTable(intent);
- const {list}=intent;
- show('<h2>Поделиться рецептом</h2>'+
- '<p class="flow-copy">По ссылке будет доступен только этот рецепт</p>'+
- '<div>'+list.map((r,i)=>'<div class="flow-entry"><span class="num">'+(i+1)+'</span><b>'+esc(r.title)+'</b>'+(r.minutes?'<small>'+durationLabel(r.minutes)+'</small>':'')+'</div>').join('')+'</div>'+
- '<p class="flow-muted">Рецепт смогут открыть без входа все, у кого есть ссылка</p>'+
- '<div class="notice" role="alert" id="link-error"></div><div class="actions flow-actions"><button class="primary" id="build-link">'+shareIcon+'Создать ссылку</button><button class="secondary" id="abort-share">Отмена</button></div>');
- $('#abort-share').onclick=close;
- $('#build-link').onclick=async e=>{
-  const btn=e.currentTarget;btn.disabled=true;btn.textContent='Готовим ссылку…';
-  try{const href=await makeLink(intent);if(btn.isConnected&&modal.open)linkReady(intent,href)}
-  catch(error){if(btn.isConnected){btn.disabled=false;btn.textContent='Создать ссылку';$('#link-error').textContent=error.message}}
- }
-}
-function linkReady(intent,href){
- const title=intent.single?intent.list[0].title:'Мой новогодний стол';
+ const single=intent.single,title=single?intent.list[0].title:'Мой новогодний стол';
  const native=typeof navigator.share==='function';
- show('<h2>Ссылка готова</h2><p class="flow-copy">'+esc(title)+'</p><input readonly id="share-link" class="share-link" aria-label="Ссылка на рецепты" value="'+esc(href)+'">'+
- '<div class="flow-status" role="status" id="copy-status"></div><p class="flow-muted">По ссылке можно посмотреть рецепт и добавить его к себе</p><div class="actions flow-actions"><button class="primary" id="copy-link">Скопировать ссылку</button>'+
- (native?'<button class="secondary" id="send-link">'+shareIcon+'Отправить</button>':'')+'<button class="flow-text" id="preview-link">Посмотреть как гость</button></div>');
- const field=$('#share-link'),status=$('#copy-status');
- field.onclick=()=>field.select();
- $('#copy-link').onclick=async e=>{
-  const btn=e.currentTarget;
-  if(btn.disabled)return;
-  btn.disabled=true;
-  const active=()=>btn.isConnected&&modal.open;
-  try{await navigator.clipboard.writeText(href)}
-  catch{
+ show('<h2>Поделиться '+(single?'рецептом':'столом')+'</h2>'+
+ (single?'<p class="flow-copy"><b>'+esc(title)+'</b></p><p class="flow-muted">По ссылке будет доступен только этот рецепт</p>':'')+
+ '<div class="notice" role="alert" id="link-error"></div><div class="actions flow-actions">'+
+ '<button type="button" class="primary" id="copy-link">Скопировать ссылку</button>'+
+ (native&&single?'<button type="button" class="secondary" id="send-link">'+shareIcon+'Отправить</button>':'')+
+ (single?'<button type="button" class="flow-text" id="preview-link">Посмотреть как гость</button>':'')+
+ '<button type="button" class="secondary" id="abort-share">Отмена</button></div>');
+ const btn=$('#copy-link'),err=$('#link-error'),send=$('#send-link');
+ const active=()=>btn.isConnected&&modal.open;
+ $('#abort-share').onclick=close;
+ if(single)$('#preview-link').onclick=()=>{close();viewShared({...intent,author:me.name})};
+ let href='',pending=null;
+ function prepare(){
+  if(!pending)pending=makeLink(intent).then(url=>href=url).catch(error=>{pending=null;throw error});
+  return pending
+ }
+ function busy(on){
+  btn.disabled=on;if(send)send.disabled=on;
+  btn.textContent=on?'Готовим ссылку…':'Скопировать ссылку'
+ }
+ btn.onclick=async()=>{
+  if(!active()||btn.disabled)return;
+  busy(true);err.textContent='';
+  try{
+   const ok=await (href?copyPrepared(href):copyPending(prepare(),active));
    if(!active())return;
-   field.focus();field.select();
-   let ok=false;
-   try{ok=document.execCommand('copy')}catch{}
-   if(!ok){status.textContent='Ссылка выделена. Скопируйте её вручную';btn.disabled=false;return}
-  }
-  if(active()){close();notify('Ссылка скопирована')}
+   if(ok){close();notify('Ссылка скопирована');return}
+   err.textContent='Браузер запретил копирование. ';
+   const link=document.createElement('a');link.href=href;link.textContent='Открыть ссылку';link.target='_blank';link.rel='noopener noreferrer';
+   err.append(link);
+   if(native&&!send&&!$('#system-share')){
+    const action=document.createElement('button');action.id='system-share';action.className='secondary';action.textContent='Отправить';
+    action.onclick=sendLink;btn.after(action)
+   }
+  }catch(error){if(active())err.textContent=error.message}
+  finally{if(active())busy(false)}
  };
- if(native)$('#send-link').onclick=async()=>{try{await navigator.share({title,url:href})}catch(e){if(e.name!=='AbortError')status.textContent='Скопируйте ссылку и отправьте её вручную'}};
- $('#preview-link').onclick=async()=>{try{const copy=await openLink(href.split('#table=')[1]);if(field.isConnected&&modal.open){close();viewShared(copy)}}catch(e){status.textContent=e.message}}
+ async function sendLink(){
+  if(btn.disabled)return;
+  busy(true);
+  try{
+   const url=href||await prepare();
+   if(active())await navigator.share({title,url})
+  }catch(e){if(active()&&e.name!=='AbortError')err.textContent=href?'Ссылка готова. Выберите «Скопировать ссылку»':e.message}
+  finally{if(active())busy(false)}
+ }
+ if(send)send.onclick=sendLink
 }
 let incoming=null,importing=false;
 function recipeKey(r){return JSON.stringify(recipeData(r))}
@@ -850,8 +869,13 @@ function viewShared(data){
 async function init(){
  $('#my-table').onclick=ownTable;
  $('.brand').onclick=e=>{e.preventDefault();ownTable()};
- try{await load()}catch(e){display();notify(e.message)}
- if(location.hash.startsWith('#table='))try{viewShared(await openLink(location.hash.slice(7)))}catch{errorView('Ссылка повреждена или недоступна. Попросите автора отправить её ещё раз')}
+ const id=sharedId();
+ if(id!==null){
+  $('#grid').innerHTML='<div class="empty" role="status"><p>Загружаем рецепты…</p></div>';
+  const account=readPersonal().then(list=>{personal=list}).catch(e=>notify(e.message));
+  await Promise.all([account,loadShared(id,account)]);
+  if(!received)display()
+ }else try{await load()}catch(e){display();notify(e.message)}
 }
 
 const API_ORIGIN=location.hostname==='emelkhovsky.github.io'?'https://ng-stol-api.kittie52nn.chatgpt.site':'';
@@ -868,7 +892,7 @@ async function request(path,data,t=token){
  if(data)headers['Content-Type']='application/json';
  if(t)headers.Authorization='Bearer '+t;
  const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),45000);
+ const timer=setTimeout(()=>controller.abort(),path.startsWith('links/')?8500:path==='public/table'?15000:45000);
  let response,value;
  try{
   response=await fetch(API_ORIGIN+'/api/'+path,{method:path==='auth/session'?'DELETE':data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,cache:'no-store',signal:controller.signal});
@@ -947,11 +971,15 @@ async function signOut(){
 async function makeLink(intent){
  if(!me||!token)throw Error('Сначала войдите');
  const result=await request('share',intent);
- return location.origin+location.pathname+'#table='+result.id
+ return 'https://emelkhovsky.github.io/ng-stol/?table='+encodeURIComponent(result.id)
 }
 async function openLink(id){
- if(!/^[a-f0-9-]{36}$/.test(id))throw Error();
- return request('links/'+id,null,'')
+ if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))throw Object.assign(Error('Неверная ссылка'),{invalid:true});
+ try{return await request('links/'+id,null,'')}
+ catch(error){
+  if(navigator.onLine===false)throw error;
+  return request('public/table',{id},'')
+ }
 }
 
 function detail(r){
@@ -1431,7 +1459,7 @@ document.addEventListener('click',e=>{if(!accountMenu.hidden&&!accountButton.con
 document.addEventListener('focusin',e=>{if(!accountMenu.hidden&&!accountButton.contains(e.target)&&!accountMenu.contains(e.target))hideAccount()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!accountMenu.hidden){hideAccount();accountButton.focus()}});
 $('#add').onclick=()=>{if(received)ownTable();editor()};$('#profile').onclick=profile;$('#share').onclick=()=>share();
-window.addEventListener('hashchange',()=>{if(modal.open)close();if(location.hash.startsWith('#table='))openLink(location.hash.slice(7)).then(viewShared).catch(()=>errorView('Проверьте ссылку'));else ownTable()});
+window.addEventListener('hashchange',()=>{if(modal.open)close();const id=sharedId();if(id!==null)loadShared(id);else ownTable()});
 
 const shoppingMarks=new Map();
 function groceries(list){
