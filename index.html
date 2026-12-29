@@ -535,6 +535,8 @@ dialog.sheet:has(#shopping-items) .sheet-content{padding-top:0}
 .unit-track{position:absolute;z-index:10;pointer-events:none;right:6px;top:11px;bottom:11px;width:4px;background:#711f2b1c;border-radius:4px}
 .unit-thumb{width:100%;background:#711f2b99;border-radius:inherit}
 @media(max-height:790px){.unit-frame .unit-pop{max-height:min(292px,43dvh)}}
+dialog [data-initial]:focus{outline:none}
+html[data-pointer] button:focus-visible{outline:none!important}
 </style></head>
 <body><div class="wrap"><div class="masthead"><div class="lights" aria-hidden="true" id="lights"></div><header class="nav"><a class="brand" href="#"><span>НГ стол</span><span id="host-name" dir="auto" hidden></span></a><div class="nav-right"><button type="button" id="shopping" hidden aria-label="Список покупок" title="Список покупок"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 1.8 1.8L8 3.5M11 5.5h10M3 12l1.8 1.8L8 10.5M11 12.5h10M3 19l1.8 1.8L8 17.5M11 19.5h10"/></svg></button><button id="my-table" hidden>Мой стол</button><button id="profile">Войти</button><div class="account-menu" id="account-menu" hidden></div><button id="share" aria-label="Поделиться новогодним столом" title="Поделиться новогодним столом"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg><span class="desktop-label">Поделиться</span></button><button id="add" class="nav-add" aria-label="Добавить рецепт" title="Добавить рецепт"><svg class="plus" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg><span class="desktop-label">Добавить рецепт</span></button></div></header></div>
 <main><section class="content" aria-label="Рецепты"><div class="shared-nav" id="shared-nav" hidden><button id="return-shared" hidden>Вернуться</button></div><div class="chips" id="chips" hidden aria-label="Категории"></div><div class="grid" id="grid" aria-live="polite"><div class="empty">Загрузка…</div></div></section></main></div>
@@ -566,13 +568,18 @@ function wheelRow(event){
  clearTimeout(list.snapTimer);
  list.snapTimer=setTimeout(()=>{list.style.scrollSnapType=''},240);
 }
+const rootUI=document.documentElement;
+document.addEventListener('pointerdown',()=>rootUI.setAttribute('data-pointer',''),true);
+document.addEventListener('keydown',e=>{
+ if(['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Escape','Home','End'].includes(e.key))rootUI.removeAttribute('data-pointer')
+},true);
 function show(html,reading=false){box.onpointerdown=null;if(closeMeasures)closeMeasures(false);
  modal.classList.toggle('detail-sheet',reading);
  box.innerHTML=html;
  const editorMode=!!box.querySelector('#recipe-form');
  modal.classList.toggle('editor-sheet',editorMode);if(editorMode)modal.dataset.color='green';
  const heading=box.querySelector('h2');
- heading.id='dialog-title';
+ heading.id='dialog-title';heading.tabIndex=-1;heading.setAttribute('data-initial','');
  modal.setAttribute('aria-labelledby',heading.id);
  if(!editorMode){
    const content=document.createElement('div');
@@ -596,7 +603,7 @@ function show(html,reading=false){box.onpointerdown=null;if(closeMeasures)closeM
 
  if(!modal.open)modal.showModal();
  box.scrollTop=0;modal.scrollTop=0;
- fitSheet();modal.querySelector('.close').focus({preventScroll:true});
+ fitSheet();(rootUI.hasAttribute('data-pointer')?heading:modal.querySelector('.close')).focus({preventScroll:true});
 }
 function close(){modal.close()} $('.close').onclick=close;modal.addEventListener('click',e=>{if(e.target===modal){let r=modal.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close()}});
 const shareIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
@@ -856,13 +863,21 @@ function remember(value){
 }
 async function request(path,data,t=token){
  const headers={};
- if(data)headers['Content-Type']='application/json';
+ const auth=!t&&(path==='login'||path==='register');
+ if(data)headers['Content-Type']=auth?'text/plain;charset=UTF-8':'application/json';
  if(t)headers.Authorization='Bearer '+t;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),45000);
  let response,value;
  try{
-  response=await fetch(API+path,{method:data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)});
+  response=await fetch(API+path,{method:data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal});
   value=await response.json()
- }catch{throw Error('Не удалось связаться с сервером. Проверьте подключение и повторите попытку')}
+ }catch{
+  if(controller.signal.aborted)throw Error('Сервер долго не отвечает. Попробуйте ещё раз');
+  if(response)throw Error('Сервер вернул неожиданный ответ ('+response.status+'). Попробуйте позже');
+  if(navigator.onLine===false)throw Error('Нет подключения к интернету');
+  throw Error('Браузер не смог подключиться к серверу НГ стола. Попробуйте другую сеть')
+ }finally{clearTimeout(timer)}
  if(!response.ok){
   if(response.status===401&&t===token&&t){remember('');expired=true;me=null;personal=[];display();throw Error('Срок входа истёк. Обновите страницу и войдите снова')}
   throw Error(value.error||'Не удалось выполнить запрос')
@@ -1052,7 +1067,7 @@ function entrySheet(rows,source,isStep,sync){
   if(!isStep)result.querySelector('select').value=current.querySelector('select').value;
   if(source)source.replaceWith(result);else rows.append(result);
   dismiss();sync();$('#error').textContent='';
-  result.querySelector(isStep?'.step-summary':'.ing-summary').focus({preventScroll:true});
+  if(!rootUI.hasAttribute('data-pointer'))result.querySelector(isStep?'.step-summary':'.ing-summary').focus({preventScroll:true});
   result.scrollIntoView({block:'nearest'})
  }
  if(isStep)bindSteps(temp,accept);else bindIngredients(temp,accept);
@@ -1061,7 +1076,9 @@ function entrySheet(rows,source,isStep,sync){
  sheet.oncancel=e=>{e.preventDefault();if(closeMeasures)closeMeasures(true);else dismiss()};
  sheet.onclick=e=>{if(e.target===sheet&&(e.clientY<sheet.getBoundingClientRect().top||e.clientX<sheet.getBoundingClientRect().left))dismiss()};
  modal.append(sheet);sheet.showModal();
- current.querySelector(isStep?'textarea':'.ing-name').focus({preventScroll:true})
+ const title=sheet.querySelector('h3');
+ title.tabIndex=-1;title.setAttribute('data-initial','');
+ (rootUI.hasAttribute('data-pointer')?title:current.querySelector(isStep?'textarea':'.ing-name')).focus({preventScroll:true})
 }
 function bindSteps(rows,accept=null){
  function sync(){
