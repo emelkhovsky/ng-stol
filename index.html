@@ -682,7 +682,8 @@ function auth(after=null,register=false,login=''){
  show('<h2>'+title+'</h2>'+
  (after?'<p class="flow-copy">Чтобы поделиться '+next+', войдите или создайте аккаунт</p>':'')+
  '<div class="flow-tabs" role="group" aria-label="Доступ к аккаунту"><button id="login-tab" aria-pressed="'+!register+'">Войти</button><button id="register-tab" aria-pressed="'+register+'">Регистрация</button></div>'+
- '<form class="flow-form" id="access"><label class="field">Логин<input name="login" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Например, mandarinka" value="'+esc(login)+'"></label>'+
+ '<p class="flow-muted" id="access-hint">Если вы в России, перед '+(register?'регистрацией':'входом')+' включите <strong>VPN</strong></p>'+
+ '<form class="flow-form" id="access" aria-describedby="access-hint"><label class="field">Логин<input name="login" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Например, mandarinka" value="'+esc(login)+'"></label>'+
  '<label class="field">Пароль<input name="password" type="password" required minlength="'+(register?8:1)+'" maxlength="128" autocomplete="'+(register?'new':'current')+'-password" placeholder="'+(register?'Не менее 8 символов':'Введите пароль')+'"></label>'+
  (register?'<label class="field">Повторите пароль<input name="repeat" type="password" required maxlength="128" autocomplete="new-password" placeholder="Ещё раз пароль"></label>':'')+'</form>'+
  '<p class="flow-muted">'+accountNote+'</p>'+
