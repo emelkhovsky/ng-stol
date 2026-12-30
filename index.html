@@ -609,7 +609,7 @@ function close(){modal.close()} $('.close').onclick=close;modal.addEventListener
 const shareIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
 $('#chips').addEventListener('wheel',wheelRow,{passive:false});
 function chips(){let available=cats.filter(c=>c===cats[0]||recipes.some(r=>r.category===c));$('#chips').hidden=available.length<2;$('#chips').innerHTML=available.map(c=>'<button class="chip '+(c===cat?'active':'')+'" aria-pressed="'+(c===cat)+'">'+c+'</button>').join('');$('#chips').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{cat=available[i];$('#chips').querySelectorAll('button').forEach((el,j)=>{el.classList.toggle('active',i===j);el.setAttribute('aria-pressed',String(i===j))});render()})}
-function render(){let items=recipes.filter(r=>cat===cats[0]||r.category===cat);$('#grid').innerHTML=items.length?items.map(r=>'<article class="recipe"><button class="recipe-open" data-id="'+esc(r.id)+'"><div class="cardtop">'+(cat===cats[0]?'<span class="tag">'+esc(r.category)+'</span>':'')+(r.minutes?'<span class="tag">'+durationLabel(r.minutes)+'</span>':'')+servingTag(r.servings)+'</div><h2>'+esc(r.title)+'</h2><p>'+esc(r.description||r.instructions)+'</p></button></article>').join(''):'<div class="empty"><h2>Мой новогодний стол</h2><p>Рецептов пока нет</p><button class="primary" id="empty-add"><svg class="plus" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg> Добавить рецепт</button></div>';$('#grid').querySelectorAll('.recipe-open').forEach(b=>b.onclick=()=>detail(recipes.find(r=>r.id===b.dataset.id)));$('#grid').querySelectorAll('.recipe').forEach((card,i)=>items[i].mine?ownerMenu(items[i],card):copyOnCard(items[i],card));if($('#empty-add'))$('#empty-add').onclick=()=>editor()}
+function render(){let items=recipes.filter(r=>cat===cats[0]||r.category===cat);$('#grid').innerHTML=items.length?items.map(r=>'<article class="recipe"><button class="recipe-open" data-id="'+esc(r.id)+'"><div class="cardtop">'+(cat===cats[0]?'<span class="tag">'+esc(r.category)+'</span>':'')+(r.minutes?'<span class="tag">'+durationLabel(r.minutes)+'</span>':'')+servingTag(r.servings)+'</div><h2>'+esc(r.title)+'</h2><p>'+esc(r.description||r.instructions)+'</p></button></article>').join(''):received?'<div class="empty"><h2>Стол пока пуст</h2><p>Новые рецепты появятся здесь</p></div>':'<div class="empty"><h2>Мой новогодний стол</h2><p>Рецептов пока нет</p><button class="primary" id="empty-add"><svg class="plus" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg> Добавить рецепт</button></div>';$('#grid').querySelectorAll('.recipe-open').forEach(b=>b.onclick=()=>detail(recipes.find(r=>r.id===b.dataset.id)));$('#grid').querySelectorAll('.recipe').forEach((card,i)=>items[i].mine?ownerMenu(items[i],card):copyOnCard(items[i],card));if($('#empty-add'))$('#empty-add').onclick=()=>editor()}
 let toastTimer;
 function notify(msg){
  const toast=$('#toast');
@@ -653,9 +653,10 @@ async function loadShared(id,account){
  try{
   const data=await openLink(id);
   await account;
-  if(sharedId()===id)viewShared(data)
+  if(sharedId()===id)viewShared(data,id)
  }catch(error){
   if(sharedId()!==id)return;
+  if(error.status===410){removedShared();return}
   const message=error.status===404?'Такой ссылки нет. Попросите автора прислать новую':error.invalid?'В ссылке не хватает данных. Проверьте, что она скопирована целиком':error.message||'Не удалось загрузить рецепты';
   show('<h2>Не удалось открыть ссылку</h2><p class="flow-copy">'+esc(message)+'</p><div class="actions flow-actions"><button class="primary" id="retry-table">Попробовать снова</button><button class="secondary" id="return-table">К моим рецептам</button></div>');
   $('#retry-table').onclick=()=>{close();loadShared(id)};
@@ -712,7 +713,7 @@ function share(r){
   show('<h2>Стол пока пуст</h2><p class="flow-copy">Добавьте хотя бы один рецепт, чтобы поделиться столом</p><div class="actions flow-actions"><button id="first-dish" class="primary">Добавить рецепт</button></div>');
   $('#first-dish').onclick=()=>editor();return
  }
- const intent={single:!!r,list:list.map(recipeData)};
+ const intent={single:!!r,recipeId:r?.id,list:list.map(recipeData)};
  if(!me)return auth(intent,!expired);
  shareReview(intent)
 }
@@ -750,7 +751,7 @@ function shareReview(intent){
  const single=intent.single,title=single?intent.list[0].title:'Мой новогодний стол';
  const native=typeof navigator.share==='function';
  show('<h2>Поделиться '+(single?'рецептом':'столом')+'</h2>'+
- (single?'<p class="flow-copy"><b>'+esc(title)+'</b></p><p class="flow-muted">По ссылке будет доступен только этот рецепт</p>':'')+
+ (single?'<p class="flow-copy"><b>'+esc(title)+'</b></p><p class="flow-muted">По этой ссылке всегда будет актуальная версия рецепта. Если удалить рецепт, он перестанет открываться</p>':'<p class="flow-muted">Все, у кого есть эта ссылка, увидят весь стол и новые блюда, которые вы добавите позже</p>')+
  '<div class="notice" role="alert" id="link-error"></div><div class="actions flow-actions">'+
  '<button type="button" class="primary" id="copy-link">Скопировать ссылку</button>'+
  (native&&single?'<button type="button" class="secondary" id="send-link">'+shareIcon+'Отправить</button>':'')+
@@ -819,7 +820,11 @@ function recipientNav(){
  nav.hidden=back.hidden;
  if(!back.hidden){
   back.textContent=incoming.single?'Вернуться к рецепту':'Вернуться к столу';
-  back.onclick=()=>viewShared(incoming)
+  back.onclick=()=>{
+   if(!incoming.sourceId)return viewShared(incoming);
+   const url=new URL(location.href);url.searchParams.set('table',incoming.sourceId);
+   history.replaceState(null,'',url);loadShared(incoming.sourceId)
+  }
  }
 }
 function bindCopy(button,list,iconOnly=false){
@@ -861,11 +866,38 @@ function copyOnCard(r,card){
  card.append(btn);bindCopy(btn,[r],true)
 }
 
-function viewShared(data){
- if(!Array.isArray(data.list)||!data.list.length)throw Error('Пустой стол');
- received=data.list.map((x,i)=>({...recipeData(x),id:'view-'+i,mine:false}));
- incoming=data;cat=cats[0];display();
- if(data.single&&received.length===1)detail(received[0])
+function removedShared(){
+ incoming=null;received=null;cat=cats[0];display();
+ show('<h2>Рецепт удалён</h2><p class="flow-copy">Автор убрал этот рецепт со своего стола</p><div class="actions flow-actions"><button class="primary" id="return-table">К моим рецептам</button></div>');
+ $('#return-table').onclick=()=>{close();ownTable()}
+}
+function viewShared(data,sourceId=null,refresh=false){
+ if(!Array.isArray(data.list)||(!data.list.length&&(data.single||!data.live)))throw Error('Пустой стол');
+ const opened=refresh&&modal.open&&box.querySelector('#copy-one')?box.dataset.guestRecipe:null;
+ const previous=opened&&received?.find(r=>r.id===opened);
+ received=data.list.map((x,i)=>({...recipeData(x),id:'view-'+(data.keys?.[i]??i),mine:false}));
+ incoming={...data,sourceId};
+ if(!refresh)cat=cats[0];
+ display();
+ if(!refresh&&data.single&&received.length===1)detail(received[0]);
+ if(opened){
+  const next=received.find(r=>r.id===opened);
+  if(!next){close();notify('Автор удалил рецепт')}
+  else if(!previous||recipeKey(previous)!==recipeKey(next))detail(next)
+ }
+}
+let checkingShared=false;
+async function refreshShared(){
+ const current=incoming;
+ if(!received||!current?.live||!current.sourceId||document.hidden||checkingShared||importing||current.sourceId!==sharedId())return;
+ checkingShared=true;
+ try{
+  const fresh=await openLink(current.sourceId);
+  if(current!==incoming||!received||importing||current.sourceId!==sharedId())return;
+  if(JSON.stringify([current.keys,current.list])!==JSON.stringify([fresh.keys,fresh.list]))viewShared(fresh,current.sourceId,true)
+ }catch(error){
+  if(current===incoming&&received&&error.status===410&&sharedId()===current.sourceId)removedShared()
+ }finally{checkingShared=false}
 }
 async function init(){
  $('#my-table').onclick=ownTable;
@@ -971,21 +1003,23 @@ async function signOut(){
 }
 async function makeLink(intent){
  if(!me||!token)throw Error('Сначала войдите');
- const result=await request('share',intent);
+ const recipeId=intent.recipeId||intent.list?.[0]?.id;
+ if(intent.single&&!recipeId)throw Error('Откройте рецепт заново');
+ const result=await request('share',{live:true,single:intent.single,...(intent.single?{recipeId}:{})});
  return 'https://emelkhovsky.github.io/ng-stol/?table='+encodeURIComponent(result.id)
 }
 async function openLink(id){
  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))throw Object.assign(Error('Неверная ссылка'),{invalid:true});
  try{return await request('links/'+id,null,'')}
  catch(error){
-  if(navigator.onLine===false)throw error;
+  if(error.status===410||navigator.onLine===false)throw error;
   return request('public/table',{id},'')
  }
 }
 
 function detail(r){
  if(!r)return;
- show(readRecipe(r),true);
+ show(readRecipe(r),true);box.dataset.guestRecipe=r.mine?'':r.id;
  if(r.mine)ownerMenu(r);else bindCopy($('#copy-one'),[r])
 }
 function confirmRecipeRemoval(r,fromCard){
@@ -1526,6 +1560,10 @@ function showShopping(){
 }
 $('#shopping').onclick=showShopping;
 
+setInterval(refreshShared,30000);
+document.addEventListener('visibilitychange',refreshShared);
+window.addEventListener('pageshow',refreshShared);
+window.addEventListener('online',refreshShared);
 init();
 if(location.search==='?check=auth'){
  auth(null,true);
