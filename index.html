@@ -683,7 +683,7 @@ function auth(after=null,register=false,login=''){
  show('<h2>'+title+'</h2>'+
  (after?'<p class="flow-copy">Чтобы поделиться '+next+', войдите или создайте аккаунт</p>':'')+
  '<div class="flow-tabs" role="group" aria-label="Доступ к аккаунту"><button id="login-tab" aria-pressed="'+!register+'">Войти</button><button id="register-tab" aria-pressed="'+register+'">Регистрация</button></div>'+
- '<p class="flow-muted" id="access-hint">Если вы в России, перед '+(register?'регистрацией':'входом')+' включите <strong>VPN</strong></p>'+
+ '<p class="flow-muted" id="access-hint">Если не получается '+(register?'зарегистрироваться':'войти')+', попробуйте переключить <strong>VPN</strong></p>'+
  '<form class="flow-form" id="access" aria-describedby="access-hint"><label class="field">Логин<input name="login" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Например, mandarinka" value="'+esc(login)+'"></label>'+
  '<label class="field">Пароль<input name="password" type="password" required minlength="'+(register?8:1)+'" maxlength="128" autocomplete="'+(register?'new':'current')+'-password" placeholder="'+(register?'Не менее 8 символов':'Введите пароль')+'"></label>'+
  (register?'<label class="field">Повторите пароль<input name="repeat" type="password" required maxlength="128" autocomplete="new-password" placeholder="Ещё раз пароль"></label>':'')+'</form>'+
@@ -911,7 +911,38 @@ async function init(){
  }else try{await load()}catch(e){display();notify(e.message)}
 }
 
-const API_ORIGIN=location.hostname==='emelkhovsky.github.io'?'https://ng-stol-api.kittie52nn.chatgpt.site':'';
+const DIRECT='https://ng-stol-api.kittie52nn.chatgpt.site';
+const MIRROR='https://ng-stol.netlify.app';
+const endpoints=location.hostname==='emelkhovsky.github.io'?[DIRECT,MIRROR]:[''];
+let lastRoute=0,routeUntil=0,checkingRoute;
+async function reach(index){
+ const c=new AbortController(),timer=setTimeout(()=>c.abort(),12000);
+ try{
+  const r=await fetch(endpoints[index]+'/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"checkOnly":true}',cache:'no-store',credentials:'omit',redirect:'error',signal:c.signal});
+  if(!r.ok||!(await r.json()).ready)throw Error();
+  return index
+ }finally{clearTimeout(timer)}
+}
+function chooseRoute(){
+ if(endpoints.length===1)return Promise.resolve(0);
+ if(Date.now()<routeUntil)return Promise.resolve(lastRoute);
+ if(!checkingRoute){
+  checkingRoute=(async()=>{
+   let start,delayed;
+   const second=new Promise((resolve,reject)=>{
+    start=()=>{if(!delayed)return;clearTimeout(delayed);delayed=null;reach(1).then(resolve,reject)};
+    delayed=setTimeout(start,1800)
+   });
+   const first=reach(0).catch(e=>{if(delayed)start();throw e});
+   try{
+    lastRoute=await Promise.any([first,second]);routeUntil=Date.now()+90000;
+    return lastRoute
+   }catch{throw Error('Не удалось подключиться к серверу. Попробуйте ещё раз')}
+   finally{clearTimeout(delayed);checkingRoute=null}
+  })()
+ }
+ return checkingRoute
+}
 const accountNote='Нужны только логин и пароль. Сохраните их, восстановить доступ по почте не получится';
 const sessionKey='ng-stol:session:v1';
 let expired=false,token='',revision=0,guestVersion=null;
@@ -921,6 +952,17 @@ function remember(value){
  try{sessionStorage.removeItem(sessionKey);if(value)localStorage.setItem(sessionKey,value);else localStorage.removeItem(sessionKey)}catch{}
 }
 async function request(path,data,t=token){
+ const route=await chooseRoute();
+ try{return await exchange(route,path,data,t)}
+ catch(err){
+  if(err.status&&err.status<500)throw err;
+  routeUntil=0;
+  if(endpoints.length<2||!['auth/me','public/table','share'].includes(path)&&!path.startsWith('links/'))throw err;
+  const result=await exchange(1-route,path,data,t);
+  lastRoute=1-route;routeUntil=Date.now()+90000;return result
+ }
+}
+async function exchange(route,path,data,t){
  const headers={};
  if(data)headers['Content-Type']='application/json';
  if(t)headers.Authorization='Bearer '+t;
@@ -928,7 +970,7 @@ async function request(path,data,t=token){
  const timer=setTimeout(()=>controller.abort(),path.startsWith('links/')?8500:path==='public/table'?15000:45000);
  let response,value;
  try{
-  response=await fetch(API_ORIGIN+'/api/'+path,{method:path==='auth/session'?'DELETE':data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,cache:'no-store',signal:controller.signal});
+  response=await fetch(endpoints[route]+'/api/'+path,{credentials:'omit',redirect:'error',method:path==='auth/session'?'DELETE':data?'POST':'GET',headers,body:data?JSON.stringify(data):undefined,cache:'no-store',signal:controller.signal});
   value=await response.json()
  }catch{
   if(controller.signal.aborted)throw Error('Сервер долго не отвечает. Попробуйте ещё раз');
